@@ -37,33 +37,29 @@ namespace MouseMovementLibraries.MakcuSupport
             }
 
             if (MakcuInstance == null)
-            {
                 ConfigureMakcuInstance(DefaultDebugLoggingForInternalCreation, DefaultSendInitCommandsForInternalCreation);
-            }
 
             try
             {
-                if (MakcuInstance == null || !MakcuInstance.Init())
+                bool initialized = await Task.Run(() => MakcuInstance.Init());
+                if (!initialized)
                 {
-                    MessageBox.Show($"MAKCU initialization failed.\n" +
+                    MessageBox.Show("MAKCU initialization failed.\n" +
                                     "Verify that the device is connected and not in use by another application.",
                                     "Makcu Initialization Error", MessageBoxButton.OK, MessageBoxImage.Error);
                     _isMakcuLoaded = false;
                     return false;
                 }
 
-                string version = MakcuInstance.GetKmVersion();
-
-                if (string.IsNullOrWhiteSpace(version))
+                if (string.IsNullOrWhiteSpace(MakcuInstance.Version))
                 {
                     MessageBox.Show($"No version response received from the Makcu device on {MakcuInstance.PortName}.\n" +
-                                      "Ensure the firmware is compatible and responds to the 'km.version()' command.\n" +
-                                      "The connection might be unstable or the device is not responding as expected.",
-                                      "Makcu Version Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                    "Ensure the firmware is compatible and responds to the 'km.version()' command.\n" +
+                                    "The connection might be unstable or the device is not responding as expected.",
+                                    "Makcu Version Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
 
                 _isMakcuLoaded = true;
-
                 SubscribeToButtonEvents();
 
                 new NoticeBar($"MAKCU instance initialized for Port={MakcuInstance.PortName}", 5000).Show();
