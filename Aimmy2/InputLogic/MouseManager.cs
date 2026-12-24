@@ -110,8 +110,8 @@ namespace InputLogic
                     mouseUpAction = () => DdxoftMain.ddxoftInstance.btn(2);
                     break;
                 case "Makcu Support":
-                    mouseDownAction = () => MakcuMain.MakcuInstance.Press(MakcuMouseButton.Left);
-                    mouseUpAction = () => MakcuMain.MakcuInstance.Release(MakcuMouseButton.Left);
+                    mouseDownAction = () => MakcuMain.MakcuInstance?.Press(MakcuMouseButton.Left);
+                    mouseUpAction = () => MakcuMain.MakcuInstance?.Release(MakcuMouseButton.Left);
                     break;
                 default:
                     mouseDownAction = () => mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
