@@ -25,10 +25,10 @@ namespace Aimmy2.Class
         public static Dictionary<string, dynamic> sliderSettings = new()
         {
             { "Suggested Model", ""},
-            { "FOV Size", 401 },
+            { "FOV Size", 361 },
             { "Dynamic FOV Size", 200 },
-            { "Mouse Sensitivity (+/-)", 0.94 },
-            { "Mouse Jitter", 0 },
+            { "Mouse Sensitivity (+/-)", 0.96 },
+            { "Mouse Jitter", 2.66 },
             { "Sticky Aim Threshold", 50 },
             { "Y Offset (Up/Down)", 0 },
             { "Y Offset (%)", 50 },
