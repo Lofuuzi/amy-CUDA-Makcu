@@ -29,6 +29,7 @@ namespace MouseMovementLibraries.MakcuSupport
         public event Action<MakcuMouseButton, bool> ButtonStateChanged;
 
         public string PortName { get; private set; }
+        public string Version { get; private set; }
         public int BaudRate => _serialPort?.BaudRate ?? (_isInitializedAndConnected ? 4000000 : 115200);
         public bool IsInitializedAndConnected => _isInitializedAndConnected && _serialPort != null && _serialPort.IsOpen;
 
@@ -52,9 +53,80 @@ namespace MouseMovementLibraries.MakcuSupport
         }
 
 
-        private string FindComPortInternal()
+        private static SerialPort CreateConfiguredPort(string portName, int baudRate, int readTimeout) =>
+            new SerialPort(portName, baudRate, Parity.None, 8, StopBits.One)
+            {
+                Handshake = Handshake.None,
+                ReadTimeout = readTimeout,
+                WriteTimeout = 500,
+                DtrEnable = true,
+                RtsEnable = true
+            };
+
+        private static bool IsValidVersionResponse(string response) =>
+            !string.IsNullOrWhiteSpace(response) &&
+            (response.Contains("MAKCU", StringComparison.OrdinalIgnoreCase) ||
+             response.Contains("KMBOX", StringComparison.OrdinalIgnoreCase) ||
+             (response.Length >= 2 && (response[0] == 'v' || response[0] == 'V') && char.IsDigit(response[1])));
+
+        private static bool ReadResponse(SerialPort port, string sentCommand, int timeoutMs, out string result)
         {
-            Log("Searching for COM port for Makcu device using SerialPort.GetPortNames() and connection test...");
+            result = "";
+            var sb = new StringBuilder();
+            var sw = Stopwatch.StartNew();
+            int originalTimeout = port.ReadTimeout;
+            port.ReadTimeout = Math.Min(50, timeoutMs);
+
+            try
+            {
+                while (sw.ElapsedMilliseconds < timeoutMs)
+                {
+                    try
+                    {
+                        int ch = port.ReadByte();
+                        if (ch < 0) break;
+                        sb.Append((char)ch);
+
+                        // V4 回覆以 ">>>" 結尾（未必有換行）
+                        if (sb.Length >= 3 && sb[sb.Length - 3] == '>' && sb[sb.Length - 2] == '>' && sb[sb.Length - 1] == '>')
+                            break;
+                    }
+                    catch (TimeoutException)
+                    {
+                        // 兼容唔送 ">>>" 嘅舊版韌體，但至少收到一行非 echo 內容先結束
+                        string current = sb.ToString();
+                        if (current.Contains('\n') && current.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Any(l => !l.Trim().Equals(sentCommand, StringComparison.OrdinalIgnoreCase)))
+                            break;
+                    }
+                }
+            }
+            finally
+            {
+                if (port.IsOpen) port.ReadTimeout = originalTimeout;
+            }
+
+            var lines = sb.ToString()
+                .Replace(">>>", "")
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0 &&
+                            !l.Equals(sentCommand, StringComparison.OrdinalIgnoreCase) &&
+                            !l.Equals("OK", StringComparison.OrdinalIgnoreCase));
+
+            result = string.Join("\n", lines);
+            return result.Length > 0 && !result.Equals("ERR", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool QueryVersion(SerialPort port, int timeoutMs, out string version)
+        {
+            port.DiscardInBuffer();
+            port.Write("km.version()\r\n");
+            return ReadResponse(port, "km.version()", timeoutMs, out version) && IsValidVersionResponse(version);
+        }
+
+        private (string PortName, int BaudRate, string Version) FindDevice()
+        {
             string[] availablePorts;
             try
             {
@@ -62,100 +134,48 @@ namespace MouseMovementLibraries.MakcuSupport
             }
             catch (Exception ex)
             {
-                Log($"Error getting COM port list: {ex.Message}. Cannot continue search.");
-                return null;
+                Log($"Error getting COM port list: {ex.Message}.");
+                return (null, 0, null);
             }
 
-            if (availablePorts == null || !availablePorts.Any())
+            if (availablePorts == null || availablePorts.Length == 0)
             {
-                Log("No COM ports available according to SerialPort.GetPortNames().");
-                return null;
+                Log("No COM ports available.");
+                return (null, 0, null);
             }
 
-            Log($"Available COM ports: {string.Join(", ", availablePorts)}. Testing each one...");
+            Log($"Available COM ports: {string.Join(", ", availablePorts)}. Probing 4M and 115200 separately...");
+            int[] probeBauds = { 4000000, 115200 };
 
             foreach (string portName in availablePorts)
             {
-                Log($"Testing port: {portName}");
-                SerialPort testPort = null;
-                try
+                foreach (int baud in probeBauds)
                 {
-
-                    testPort = new SerialPort(portName, 115200)
-                    {
-                        ReadTimeout = 250,
-                        WriteTimeout = 500,
-                        DtrEnable = true,
-                        RtsEnable = true
-                    };
-                    testPort.Open();
-                    Log($"Port {portName} opened at 115200 baud.");
-
-                    Log($"Sending command to change baudrate to 4M on {portName}.");
-                    testPort.Write(BaudChangeCommand, 0, BaudChangeCommand.Length);
-                    testPort.BaseStream.Flush();
-                    Thread.Sleep(150);
-
-                    testPort.Close();
-                    testPort.BaudRate = 4000000;
-                    testPort.Open();
-                    Log($"Port {portName} reopened at 4000000 baud.");
-
-                    testPort.DiscardInBuffer();
-                    testPort.Write("km.version()\r\n");
-                    Log($"Command 'km.version()' sent to {portName}. Waiting for response...");
-
-                    string response = "";
                     try
                     {
-                        response = testPort.ReadLine().Trim();
-                    }
-                    catch (TimeoutException)
-                    {
-                        Log($"Timeout waiting for 'km.version()' response on {portName}. Probably not the Makcu device.");
-                        testPort.Close();
-                        continue;
-                    }
+                        using var testPort = CreateConfiguredPort(portName, baud, 200);
+                        testPort.Open();
 
-                    Log($"Response from 'km.version()' on {portName}: '{response}'");
-
-                    if (!string.IsNullOrEmpty(response) && (response.Contains("KMBOX") || response.Contains("Makcu") || response.Contains("MAKCU") || response.StartsWith("v") || char.IsDigit(response.FirstOrDefault())))
-                    {
-                        Log($"Makcu device found on port: {portName}! Version response: '{response}'");
-                        testPort.Close();
-                        return portName;
+                        if (QueryVersion(testPort, 250, out string version))
+                        {
+                            Log($"Makcu device found on {portName} at {baud} baud. Version: '{version}'");
+                            return (portName, baud, version);
+                        }
                     }
-                    else
+                    catch (UnauthorizedAccessException ex)
                     {
-                        Log($"Response from 'km.version()' on {portName} does not seem to be from a Makcu device. Response: '{response}'");
+                        Log($"Port {portName} in use: {ex.Message}");
+                        break; // 呢個 port 被佔用，唔需要再試另一個鮑率
                     }
-
-                    testPort.Close();
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    Log($"Unauthorized access error on {portName}: {ex.Message} (Port might be in use).");
-                }
-                catch (TimeoutException ex)
-                {
-                    Log($"Timeout on {portName} (possibly during baud rate change or write): {ex.Message}");
-                }
-                catch (Exception ex)
-                {
-                    Log($"Failed to test port {portName}: {ex.GetType().Name} - {ex.Message}");
-                }
-                finally
-                {
-                    if (testPort != null && testPort.IsOpen)
+                    catch (Exception ex)
                     {
-                        testPort.Close();
+                        Log($"Probe failed on {portName} @ {baud}: {ex.GetType().Name} - {ex.Message}");
                     }
-                    testPort?.Dispose();
                 }
             }
 
-            Log("Makcu device not found on any available COM ports after connection test.");
-            return null;
+            Log("Makcu device not found on any available COM ports.");
+            return (null, 0, null);
         }
 
 
@@ -166,53 +186,81 @@ namespace MouseMovementLibraries.MakcuSupport
                 _serialPort?.Close();
                 _serialPort?.Dispose();
 
-                Log($"Attempting to open {portNameToOpen} at {baudRate} baud.");
-                _serialPort = new SerialPort(portNameToOpen, baudRate)
-                {
-                    ReadTimeout = 100,
-                    WriteTimeout = 500,
-                    DtrEnable = true,
-                    RtsEnable = true
-                };
+                Log($"Opening {portNameToOpen} at {baudRate} baud.");
+                _serialPort = CreateConfiguredPort(portNameToOpen, baudRate, 100);
                 _serialPort.Open();
                 PortName = portNameToOpen;
                 return true;
             }
             catch (Exception ex)
             {
-                Log($"Failed to open {portNameToOpen} at {baudRate} baud. Error: {ex.Message}");
-                _serialPort?.Dispose(); _serialPort = null; return false;
+                Log($"Failed to open {portNameToOpen} at {baudRate} baud: {ex.Message}");
+                _serialPort?.Dispose();
+                _serialPort = null;
+                return false;
             }
         }
 
-        private bool ChangeBaudRateTo4M()
+        private bool ReopenAt(int baudRate)
         {
-            if (_serialPort == null || !_serialPort.IsOpen)
-            {
-                Log("ChangeBaudRateTo4M: _serialPort is null or not open.");
-                return false;
-            }
-            Log("Sending command to change baudrate to 4M.");
             try
             {
-                _serialPort.Write(BaudChangeCommand, 0, BaudChangeCommand.Length);
-                _serialPort.BaseStream.Flush();
-                Thread.Sleep(150);
-
-                string currentPortName = _serialPort.PortName;
-                _serialPort.Close();
-
-                _serialPort.BaudRate = 4000000;
+                if (_serialPort.IsOpen) _serialPort.Close();
+                _serialPort.BaudRate = baudRate;
                 _serialPort.Open();
-
-                Log("Successfully changed to 4M baud."); return true;
+                return true;
             }
             catch (Exception ex)
             {
-                Log($"Error changing baudrate to 4M: {ex.Message}");
-
-                _serialPort?.Close();
+                Log($"Failed to reopen {PortName} at {baudRate} baud: {ex.Message}");
                 return false;
+            }
+        }
+
+        private bool TrySwitchTo4M()
+        {
+            try
+            {
+                // 1) V4.073+ 優先用文字指令 km.baud(4000000)
+                _serialPort.DiscardInBuffer();
+                _serialPort.Write("km.baud(4000000)\r\n");
+                _serialPort.BaseStream.Flush();
+                ReadResponse(_serialPort, "km.baud(4000000)", 120, out string reply);
+
+                if (!reply.Equals("ERR", StringComparison.OrdinalIgnoreCase))
+                {
+                    Thread.Sleep(50);
+                    if (ReopenAt(4000000) && QueryVersion(_serialPort, 300, out string ver))
+                    {
+                        Version = ver;
+                        Log("Switched to 4M baud via km.baud(4000000).");
+                        return true;
+                    }
+                }
+
+                // 2) 舊版韌體後備：使用 legacy A5 二進位幀
+                if (ReopenAt(115200))
+                {
+                    _serialPort.Write(BaudChangeCommand, 0, BaudChangeCommand.Length);
+                    _serialPort.BaseStream.Flush();
+                    Thread.Sleep(150);
+
+                    if (ReopenAt(4000000) && QueryVersion(_serialPort, 300, out string ver))
+                    {
+                        Version = ver;
+                        Log("Switched to 4M baud via legacy A5 frame.");
+                        return true;
+                    }
+                }
+
+                // 3) 升速失敗時安全退回 115200
+                Log("Could not switch to 4M baud; falling back to 115200.");
+                return ReopenAt(115200);
+            }
+            catch (Exception ex)
+            {
+                Log($"Error switching baudrate to 4M: {ex.Message}");
+                return ReopenAt(115200);
             }
         }
 
@@ -222,310 +270,224 @@ namespace MouseMovementLibraries.MakcuSupport
             {
                 if (_isInitializedAndConnected) { Log("MakcuMouse is already initialized."); return true; }
 
-                string portToUse = FindComPortInternal();
+                var (portToUse, detectedBaud, version) = FindDevice();
                 if (string.IsNullOrEmpty(portToUse))
-                { Log("Init failed: Could not find a valid COM port for Makcu."); return false; }
+                {
+                    Log("Init failed: Could not find a valid COM port for Makcu.");
+                    return false;
+                }
 
+                if (!OpenSerialPort(portToUse, detectedBaud)) return false;
 
-                if (!OpenSerialPort(portToUse, 115200))
-                { Log($"Init failed: Could not open port {portToUse} at 115200 baud."); return false; }
+                Version = version;
 
-                if (!ChangeBaudRateTo4M())
-                { Log("Init failed: Could not change to 4M baud."); Close(); return false; }
+                if (detectedBaud != 4000000 && !TrySwitchTo4M())
+                {
+                    Log("Init failed: Lost connection during baudrate switch.");
+                    Close();
+                    return false;
+                }
 
                 _isInitializedAndConnected = true;
-                PortName = portToUse;
 
+                // V4 規範：完成探索同連線確認後，先開啟串流
                 if (_sendInitCommands)
                 {
                     if (!SendCommandInternal("km.buttons(1)", false, out _))
-                    { Log("Init failed: Could not send 'km.buttons(1)'."); Close(); return false; }
+                    {
+                        Log("Init failed: Could not send 'km.buttons(1)'.");
+                        Close();
+                        return false;
+                    }
 
                     _stopListenerEvent.Reset();
                     _listenerThread = new Thread(() => ListenForButtonEvents(_debugLogging))
                     { IsBackground = true, Name = "MakcuButtonListener" };
                     _listenerThread.Start();
                 }
-                Log($"MakcuMouse initialized successfully on port {PortName} at {BaudRate} baud."); return true;
+
+                Log($"MakcuMouse initialized on {PortName} @ {BaudRate} baud (Version: '{Version}').");
+                return true;
             }
         }
 
         private bool SendCommandInternal(string command, bool expectResponse, out string responseText, int responseTimeoutMs = 200)
         {
             responseText = null;
-            if (!_isInitializedAndConnected || _serialPort == null || !_serialPort.IsOpen)
+            if (!IsInitializedAndConnected)
             {
-                Log($"Error in SendCommand: Connection not open or initialized. Command: {command}");
+                Log($"SendCommand skipped (not connected): {command}");
                 return false;
             }
 
             lock (_serialLock)
             {
-                if (!_serialPort.IsOpen)
-                {
-                    Log($"Error in SendCommand (lock): Port not open. Command: {command}");
-                    return false;
-                }
+                if (_serialPort == null || !_serialPort.IsOpen) return false;
 
-                _pauseListener = true;
-                int originalReadTimeout = _serialPort.ReadTimeout;
+                if (expectResponse) _pauseListener = true;
 
                 try
                 {
-                    if (expectResponse)
-                    {
-                        _serialPort.ReadTimeout = responseTimeoutMs;
-                        _serialPort.DiscardInBuffer();
-                    }
+                    if (expectResponse) _serialPort.DiscardInBuffer();
 
                     Log($"Sending: {command}");
                     _serialPort.Write(command + "\r\n");
 
-                    if (expectResponse)
-                    {
-                        var stopwatch = Stopwatch.StartNew();
-                        StringBuilder sb = new StringBuilder();
-                        string commandTrimmed = command.Trim();
-                        bool firstLineIsEcho = true;
+                    if (!expectResponse) return true;
 
-                        while (stopwatch.ElapsedMilliseconds < responseTimeoutMs)
-                        {
-                            try
-                            {
-                                string line = _serialPort.ReadLine().Trim();
-                                if (!string.IsNullOrEmpty(line))
-                                {
-                                    Log($"Received (raw): {line}");
-                                    if (line.Equals(commandTrimmed, StringComparison.OrdinalIgnoreCase) && firstLineIsEcho)
-                                    {
-                                        firstLineIsEcho = false;
-                                        continue;
-                                    }
-                                    if (line.Equals("OK", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        if (sb.Length > 0) continue;
-                                    }
-                                    if (sb.Length > 0) sb.Append("\n");
-                                    sb.Append(line);
-                                }
-                                if (_serialPort.BytesToRead == 0 && sb.Length > 0)
-                                {
-                                    Thread.Sleep(15);
-                                    if (_serialPort.BytesToRead == 0) break;
-                                }
-                            }
-                            catch (TimeoutException)
-                            {
-                                Log($"ReadLine() timeout in SendCommandInternal for '{command}'.");
-                                break;
-                            }
-                            catch (InvalidOperationException ioe) { Log($"InvalidOperationException in ReadLine (SendCommandInternal): {ioe.Message}"); _isInitializedAndConnected = false; Close(); return false; }
-                            catch (Exception ex) { Log($"Exception in ReadLine (SendCommandInternal): {ex.Message}"); break; }
-                        }
-                        stopwatch.Stop();
-                        responseText = sb.ToString().Trim();
-                        Log($"Final response for '{command}': '{responseText}' (Time: {stopwatch.ElapsedMilliseconds}ms)");
-                        return true;
-                    }
-                    return true;
-                }
-                catch (TimeoutException tex)
-                {
-                    Log($"General timeout in SendCommandInternal for '{command}': {tex.Message}");
-                    return false;
+                    bool ok = ReadResponse(_serialPort, command.Trim(), responseTimeoutMs, out responseText);
+                    Log($"Response for '{command}': '{responseText}' (OK: {ok})");
+                    return ok;
                 }
                 catch (InvalidOperationException ioe)
                 {
-                    Log($"General InvalidOperationException in SendCommandInternal (possibly port closed): {ioe.Message}");
-                    _isInitializedAndConnected = false; Close();
+                    Log($"Port disconnected during '{command}': {ioe.Message}");
+                    _isInitializedAndConnected = false;
+                    Close();
                     return false;
                 }
                 catch (Exception ex)
                 {
-                    Log($"General exception in SendCommandInternal for '{command}': {ex.Message}");
+                    Log($"Error sending '{command}': {ex.Message}");
                     return false;
                 }
                 finally
                 {
-                    _pauseListener = false;
-                    if (expectResponse)
-                    {
-                        _serialPort.ReadTimeout = originalReadTimeout;
-                    }
+                    if (expectResponse) _pauseListener = false;
                 }
             }
         }
 
         private void ListenForButtonEvents(bool debug)
         {
-            Log("Listener thread started. (PACKET PARSING MODE)");
-            byte lastMask = 0x00; // <<-- CAMBIO CLAVE: Inicializar como todos los botones liberados
-            var buttonMap = new Dictionary<int, MakcuMouseButton> {
-        {0, MakcuMouseButton.Left}, {1, MakcuMouseButton.Right}, {2, MakcuMouseButton.Middle},
-        {3, MakcuMouseButton.Mouse4}, {4, MakcuMouseButton.Mouse5}
-    };
-
-            byte[] packetHeader = { 0x6B, 0x6D, 0x2E };
-            int currentHeaderIndex = 0;
+            Log("Listener thread started.");
+            byte lastMask = 0x00;
+            byte[] packetHeader = { 0x6B, 0x6D, 0x2E }; // "km."
+            MakcuMouseButton[] buttons =
+            {
+                MakcuMouseButton.Left, MakcuMouseButton.Right, MakcuMouseButton.Middle,
+                MakcuMouseButton.Mouse4, MakcuMouseButton.Mouse5
+            };
+            int headerIndex = 0;
 
             while (!_stopListenerEvent.IsSet)
             {
-                if (!IsInitializedAndConnected || _pauseListener || _serialPort == null || !_serialPort.IsOpen)
+                if (!IsInitializedAndConnected || _pauseListener)
                 {
                     Thread.Sleep(20);
-                    currentHeaderIndex = 0;
+                    headerIndex = 0;
                     continue;
                 }
 
                 try
                 {
-                    if (_serialPort.BytesToRead > 0)
-                    {
-                        byte byteRead = (byte)_serialPort.ReadByte();
-
-                        if (byteRead == packetHeader[currentHeaderIndex])
-                        {
-                            currentHeaderIndex++;
-                            if (currentHeaderIndex == packetHeader.Length)
-                            {
-                                if (debug) Log($"Listener: Packet header {string.Join(",", packetHeader.Select(b => b.ToString("X2")))} detected!");
-
-                                if (_serialPort.BytesToRead > 0)
-                                {
-                                    byte currentMask = (byte)_serialPort.ReadByte();
-                                    if (debug) Log($"Listener: Potential button mask byte: 0x{currentMask:X2}");
-
-                                    if (currentMask <= 0b00011111)
-                                    {
-                                        if (currentMask != lastMask)
-                                        {
-                                            if (debug) Log($"Listener: Processing button mask. New: 0x{currentMask:X2}, Prev: 0x{lastMask:X2}");
-                                            byte changedBits = (byte)(currentMask ^ lastMask);
-
-                                            lock (_buttonStates)
-                                            {
-                                                foreach (var pair in buttonMap)
-                                                {
-                                                    if ((changedBits & (1 << pair.Key)) != 0)
-                                                    {
-                                                        bool isPressed = (currentMask & (1 << pair.Key)) != 0;
-                                                        _buttonStates[pair.Value] = isPressed;
-                                                        if (debug) Log($"Listener: ---> EVENT: Button: {pair.Value}, IsPressed: {isPressed}");
-                                                        try
-                                                        {
-                                                            ButtonStateChanged?.Invoke(pair.Value, isPressed);
-                                                        }
-                                                        catch (Exception ex)
-                                                        {
-                                                            Log($"Exception in ButtonStateChanged handler: {ex.Message}");
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            lastMask = currentMask;
-                                            if (debug)
-                                            {
-                                                var pressedButtons = _buttonStates.Where(kvp => kvp.Value).Select(kvp => kvp.Key.ToString()).ToArray();
-                                                Log($"Listener: Button states updated. Mask: 0x{currentMask:X2} -> {(pressedButtons.Any() ? string.Join(", ", pressedButtons) : "None")}");
-                                            }
-                                        }
-                                    }
-
-                                    int expectedTailBytes = 2;
-                                    for (int i = 0; i < expectedTailBytes; i++)
-                                    {
-                                        if (_serialPort.BytesToRead > 0)
-                                        {
-                                            byte consumedByte = (byte)_serialPort.ReadByte();
-                                            if (debug) Log($"Listener: Consumed tail byte {i + 1}: 0x{consumedByte:X2}");
-                                        }
-                                        else
-                                        {
-                                            if (debug) Log($"Listener: Expected tail byte {i + 1} but no data. Packet might be short.");
-                                            break;
-                                        }
-                                    }
-                                }
-                                else
-                                {
-                                    if (debug) Log("Listener: Header found, but no data for button mask byte. Packet might be short.");
-                                }
-                                currentHeaderIndex = 0;
-                            }
-                        }
-                        else
-                        {
-                            if (currentHeaderIndex > 0 && debug)
-                            {
-                                Log($"Listener: Byte 0x{byteRead:X2} broke header sequence at index {currentHeaderIndex}. Resetting search.");
-                            }
-                            currentHeaderIndex = 0;
-                            if (byteRead == packetHeader[0])
-                            {
-                                currentHeaderIndex = 1;
-                            }
-                        }
-                    }
-                    else
+                    if (_serialPort.BytesToRead == 0)
                     {
                         Thread.Sleep(1);
+                        continue;
+                    }
+
+                    byte byteRead = (byte)_serialPort.ReadByte();
+                    if (byteRead != packetHeader[headerIndex])
+                    {
+                        headerIndex = byteRead == packetHeader[0] ? 1 : 0;
+                        continue;
+                    }
+
+                    if (++headerIndex < packetHeader.Length) continue;
+                    headerIndex = 0;
+
+                    byte currentMask = (byte)_serialPort.ReadByte();
+
+                    // 非按鍵 mask（例如 V4.131+ 嘅 km.pc(...) 或 km.MAKCU）：讀到換行跳過，避免食錯位
+                    if (currentMask > 0b00011111)
+                    {
+                        for (int i = 0; i < 64 && _serialPort.ReadByte() != '\n'; i++) { }
+                        continue;
+                    }
+
+                    if (currentMask != lastMask)
+                    {
+                        byte changedBits = (byte)(currentMask ^ lastMask);
+                        var changes = new List<(MakcuMouseButton Button, bool IsPressed)>();
+
+                        lock (_buttonStates)
+                        {
+                            for (int bit = 0; bit < buttons.Length; bit++)
+                            {
+                                if ((changedBits & (1 << bit)) == 0) continue;
+                                bool isPressed = (currentMask & (1 << bit)) != 0;
+                                _buttonStates[buttons[bit]] = isPressed;
+                                changes.Add((buttons[bit], isPressed));
+                            }
+                        }
+
+                        lastMask = currentMask;
+
+                        foreach (var (button, isPressed) in changes)
+                        {
+                            if (debug) Log($"Listener: {button} -> {(isPressed ? "Down" : "Up")}");
+                            try { ButtonStateChanged?.Invoke(button, isPressed); }
+                            catch (Exception ex) { Log($"ButtonStateChanged handler error: {ex.Message}"); }
+                        }
+                    }
+
+                    // 消化結尾 CRLF（如遇到新封包開頭 'k' 就保留進度）
+                    int tail = _serialPort.ReadByte();
+                    if (tail == '\r')
+                    {
+                        int lf = _serialPort.ReadByte();
+                        if (lf == packetHeader[0]) headerIndex = 1;
+                    }
+                    else if (tail == packetHeader[0])
+                    {
+                        headerIndex = 1;
                     }
                 }
                 catch (TimeoutException)
                 {
-                    if (debug) Log("Listener: TimeoutException during serial read.");
-                    currentHeaderIndex = 0;
+                    headerIndex = 0;
                 }
                 catch (InvalidOperationException ex)
                 {
-                    Log($"Listener: InvalidOperationException (port probably closed): {ex.Message}. Stopping listener.");
+                    Log($"Listener stopped (port closed): {ex.Message}");
                     _isInitializedAndConnected = false;
-                    currentHeaderIndex = 0;
                     break;
                 }
                 catch (Exception ex)
                 {
-                    Log($"Error in listener: {ex.GetType().Name} - {ex.Message}");
-                    currentHeaderIndex = 0;
-                    Thread.Sleep(100);
+                    Log($"Listener error: {ex.GetType().Name} - {ex.Message}");
+                    headerIndex = 0;
+                    Thread.Sleep(50);
                 }
             }
             Log("Listener thread terminated.");
         }
 
+        private static int ClampAxis(int value) => Math.Clamp(value, short.MinValue, short.MaxValue);
+
         public bool Press(MakcuMouseButton button) => SendCommandInternal($"km.{GetButtonString(button)}(1)", false, out _);
         public bool Release(MakcuMouseButton button) => SendCommandInternal($"km.{GetButtonString(button)}(0)", false, out _);
-        public bool Move(int x, int y) => SendCommandInternal($"km.move({x},{y})", false, out _);
-        public bool MoveSmooth(int x, int y, int segments) => SendCommandInternal($"km.move({x},{y},{segments})", false, out _);
-        public bool MoveBezier(int x, int y, int segments, int ctrlX, int ctrlY) => SendCommandInternal($"km.move({x},{y},{segments},{ctrlX},{ctrlY})", false, out _);
-        public bool Scroll(int delta) => SendCommandInternal($"km.wheel({delta})", false, out _);
+        public bool Move(int x, int y) => SendCommandInternal($"km.move({ClampAxis(x)},{ClampAxis(y)})", false, out _);
+        public bool MoveNow(int x, int y) => SendCommandInternal($"km.move_now({ClampAxis(x)},{ClampAxis(y)})", false, out _);
+        // V4.039+ 會忽略 km.move 多餘嘅路徑參數，保留方法簽名只為兼容現有呼叫端
+        public bool MoveSmooth(int x, int y, int segments) => Move(x, y);
+        public bool MoveBezier(int x, int y, int segments, int ctrlX, int ctrlY) => Move(x, y);
+        public bool Scroll(int delta) => SendCommandInternal($"km.wheel({ClampAxis(delta)})", false, out _);
 
-        public string GetKmVersion()
+        public string GetKmVersion() =>
+            SendCommandInternal("km.version()", true, out string response, 500) ? response : null;
+
+        private static string GetButtonString(MakcuMouseButton button) => button switch
         {
-            return SendCommandInternal("km.version()", true, out string response, 500) ? response : null;
-        }
-        private string GetButtonString(MakcuMouseButton button)
-        {
-            switch (button)
-            {
-                case MakcuMouseButton.Left: return "left";
-                case MakcuMouseButton.Right: return "right";
-                case MakcuMouseButton.Middle: return "middle";
-                default: throw new ArgumentException($"Button {button} not supported for direct press/release actions (left/right/middle).");
-            }
-        }
-        private string GetButtonLockString(MakcuMouseButton button)
-        {
-            switch (button)
-            {
-                case MakcuMouseButton.Left: return "ml";
-                case MakcuMouseButton.Right: return "mr";
-                case MakcuMouseButton.Middle: return "mm";
-                case MakcuMouseButton.Mouse4: return "ms1";
-                case MakcuMouseButton.Mouse5: return "ms2";
-                default: throw new ArgumentException($"Button not supported for lock/catch: {button}");
-            }
-        }
+            MakcuMouseButton.Left => "left",
+            MakcuMouseButton.Right => "right",
+            MakcuMouseButton.Middle => "middle",
+            MakcuMouseButton.Mouse4 => "side1",
+            MakcuMouseButton.Mouse5 => "side2",
+            _ => throw new ArgumentException($"Unsupported button: {button}")
+        };
+
         public Dictionary<MakcuMouseButton, bool> GetCurrentButtonStates()
         { lock (_buttonStates) { return new Dictionary<MakcuMouseButton, bool>(_buttonStates); } }
 
@@ -590,6 +552,7 @@ namespace MouseMovementLibraries.MakcuSupport
                 }
             }
             PortName = null;
+            Version = null;
             Log("MakcuMouse connection closed.");
         }
     }
