@@ -97,14 +97,10 @@ namespace Visuality
 
         private void UpdateFireRate()
         {
-            if (BulletNumberTextbox.Text != null && BulletNumberTextbox.Text.Any(char.IsDigit))
-            {
-                ChangingFireRate = (int)(FireRate / Convert.ToInt64(BulletNumberTextbox.Text));
-            }
+            if (long.TryParse(BulletNumberTextbox.Text, out long bullets) && bullets > 0)
+                ChangingFireRate = (int)(FireRate / bullets);
             else
-            {
                 ChangingFireRate = FireRate;
-            }
 
             SettingLabel.Content = $"Fire Rate has been set to {ChangingFireRate}ms, please confirm to save it.";
         }
