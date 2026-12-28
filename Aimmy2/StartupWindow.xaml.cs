@@ -358,6 +358,8 @@ namespace Aimmy2
 
         private void SetupTransitionGeometry()
         {
+            if (_mainWindow == null) return;
+
             _mainWindow.Left = Left;
             _mainWindow.Top = Top;
             _mainWindow.Show();
