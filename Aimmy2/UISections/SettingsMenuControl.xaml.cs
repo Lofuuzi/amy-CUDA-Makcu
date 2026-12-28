@@ -410,7 +410,7 @@ namespace Aimmy2.Controls
                     LogManager.Log(LogLevel.Info, $"AI focus switched to Display {e.DisplayIndex + 1} ({e.Bounds.Width}x{e.Bounds.Height})", true);
                     UpdateDisplayRelatedSettings(e);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                 }
             });
