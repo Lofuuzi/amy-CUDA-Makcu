@@ -63,7 +63,7 @@ namespace Aimmy2
                 await Task.Delay(500);
                 await StartSmoothTransition();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 ShowMainWindowDirect();
             }
@@ -88,7 +88,7 @@ namespace Aimmy2
                 UpdateDynamicResources(baseColor);
                 UpdateParticleColors(baseColor);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
             }
         }
@@ -319,7 +319,7 @@ namespace Aimmy2
                             _mainWindow.Arrange(new Rect(0, 0, _targetWidth, _targetHeight));
                             tcs.SetResult(true);
                         }
-                        catch (Exception ex)
+                        catch (Exception)
                         {
                             tcs.SetException(ex);
                         }
@@ -328,7 +328,7 @@ namespace Aimmy2
                     _mainWindow.Show();
                     _mainWindow.Hide();
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     tcs.SetException(ex);
                 }
@@ -445,7 +445,7 @@ namespace Aimmy2
                 ContentContainer.CacheMode = null;
                 Close();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
             }
         }
@@ -474,7 +474,7 @@ namespace Aimmy2
                 }
                 Close();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 Application.Current.Shutdown();
             }
