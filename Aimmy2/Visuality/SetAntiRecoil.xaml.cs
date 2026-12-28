@@ -1,4 +1,4 @@
-﻿using Aimmy2;
+using Aimmy2;
 using Aimmy2.Class;
 using Aimmy2.Theme;
 using AimmyWPF.Class;
