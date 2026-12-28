@@ -6,7 +6,7 @@ namespace Aimmy2.Visuality
     {
         private bool _isLoading;
 
-        public string Name { get; set; }
+        public string Name { get; set; } = string.Empty;
         public bool IsLoading
         {
             get => _isLoading;
@@ -20,7 +20,7 @@ namespace Aimmy2.Visuality
             }
         }
 
-        public event PropertyChangedEventHandler PropertyChanged;
+        public event PropertyChangedEventHandler? PropertyChanged;
         protected virtual void OnPropertyChanged(string propertyName)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
