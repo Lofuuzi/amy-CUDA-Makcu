@@ -319,7 +319,7 @@ namespace Aimmy2
                             _mainWindow.Arrange(new Rect(0, 0, _targetWidth, _targetHeight));
                             tcs.SetResult(true);
                         }
-                        catch (Exception)
+                        catch (Exception ex)
                         {
                             tcs.SetException(ex);
                         }
@@ -328,7 +328,7 @@ namespace Aimmy2
                     _mainWindow.Show();
                     _mainWindow.Hide();
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
                     tcs.SetException(ex);
                 }
