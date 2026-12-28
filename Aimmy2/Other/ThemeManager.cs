@@ -13,7 +13,7 @@ namespace Aimmy2.Theme
     public static class ThemeManager
     {
         // Theme changed event
-        public static event EventHandler<Color> ThemeChanged;
+        public static event EventHandler<Color>? ThemeChanged;
 
         // Cached theme colors
         private static Color _themeColor = Color.FromRgb(114, 46, 209);
@@ -117,7 +117,7 @@ namespace Aimmy2.Theme
                 var color = (Color)ColorConverter.ConvertFromString(hexColor);
                 SetThemeColor(color);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // Log error or use default color
             }
@@ -800,7 +800,7 @@ namespace Aimmy2.Theme
                             break;
                     }
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                 }
             }
@@ -862,7 +862,7 @@ namespace Aimmy2.Theme
             );
         }
 
-        private static void CleanupDeadReferences(object sender, EventArgs e)
+        private static void CleanupDeadReferences(object? sender, EventArgs e)
         {
             var deadRefs = _themedElements.Keys
                 .Where(wr => !wr.IsAlive)
