@@ -388,8 +388,8 @@ namespace Aimmy2.Controls
             uiManager.ThemeColorWheel = new AColorWheel();
 
             //--
-            var arrowButton = uiManager.ThemeColorWheel.FindName("ArrowButton") as Button;
-            arrowButton.Visibility = Visibility.Visible;
+            if (uiManager.ThemeColorWheel.FindName("ArrowButton") is Button arrowButton)
+                arrowButton.Visibility = Visibility.Visible;
             //--
 
             // Insert before separator
