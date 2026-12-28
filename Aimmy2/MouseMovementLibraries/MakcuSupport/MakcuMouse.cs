@@ -14,7 +14,7 @@ namespace MouseMovementLibraries.MakcuSupport
     {
         private static readonly byte[] BaudChangeCommand = { 0xDE, 0xAD, 0x05, 0x00, 0xA5, 0x00, 0x09, 0x3D, 0x00 };
 
-        private SerialPort _serialPort;
+        private SerialPort? _serialPort;
         private readonly bool _debugLogging;
         private readonly bool _sendInitCommands;
 
@@ -203,6 +203,8 @@ namespace MouseMovementLibraries.MakcuSupport
 
         private bool ReopenAt(int baudRate)
         {
+            if (_serialPort == null) return false;
+
             try
             {
                 if (_serialPort.IsOpen) _serialPort.Close();
@@ -219,6 +221,8 @@ namespace MouseMovementLibraries.MakcuSupport
 
         private bool TrySwitchTo4M()
         {
+            if (_serialPort == null) return false;
+
             try
             {
                 // 1) V4.073+ 優先用文字指令 km.baud(4000000)
@@ -372,7 +376,8 @@ namespace MouseMovementLibraries.MakcuSupport
 
             while (!_stopListenerEvent.IsSet)
             {
-                if (!IsInitializedAndConnected || _pauseListener)
+                var port = _serialPort;
+                if (!IsInitializedAndConnected || _pauseListener || port == null)
                 {
                     Thread.Sleep(20);
                     headerIndex = 0;
@@ -381,13 +386,13 @@ namespace MouseMovementLibraries.MakcuSupport
 
                 try
                 {
-                    if (_serialPort.BytesToRead == 0)
+                    if (port.BytesToRead == 0)
                     {
                         Thread.Sleep(1);
                         continue;
                     }
 
-                    byte byteRead = (byte)_serialPort.ReadByte();
+                    byte byteRead = (byte)port.ReadByte();
                     if (byteRead != packetHeader[headerIndex])
                     {
                         headerIndex = byteRead == packetHeader[0] ? 1 : 0;
@@ -397,12 +402,12 @@ namespace MouseMovementLibraries.MakcuSupport
                     if (++headerIndex < packetHeader.Length) continue;
                     headerIndex = 0;
 
-                    byte currentMask = (byte)_serialPort.ReadByte();
+                    byte currentMask = (byte)port.ReadByte();
 
                     // 非按鍵 mask（例如 V4.131+ 嘅 km.pc(...) 或 km.MAKCU）：讀到換行跳過，避免食錯位
                     if (currentMask > 0b00011111)
                     {
-                        for (int i = 0; i < 64 && _serialPort.ReadByte() != '\n'; i++) { }
+                        for (int i = 0; i < 64 && port.ReadByte() != '\n'; i++) { }
                         continue;
                     }
 
@@ -433,10 +438,10 @@ namespace MouseMovementLibraries.MakcuSupport
                     }
 
                     // 消化結尾 CRLF（如遇到新封包開頭 'k' 就保留進度）
-                    int tail = _serialPort.ReadByte();
+                    int tail = port.ReadByte();
                     if (tail == '\r')
                     {
-                        int lf = _serialPort.ReadByte();
+                        int lf = port.ReadByte();
                         if (lf == packetHeader[0]) headerIndex = 1;
                     }
                     else if (tail == packetHeader[0])
