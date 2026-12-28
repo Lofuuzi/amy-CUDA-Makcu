@@ -75,7 +75,7 @@ namespace AILogic
                     InitializeDxgiDuplication();
                     _displayChangesPending = false;
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
 
                 }
