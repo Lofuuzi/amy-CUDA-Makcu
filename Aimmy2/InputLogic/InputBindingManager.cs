@@ -64,7 +64,7 @@ namespace InputLogic
             {
                 MakcuMain.MakcuInstance.ButtonStateChanged -= MakcuMouseButtonStateChanged;
                 MakcuMain.MakcuInstance.ButtonStateChanged += MakcuMouseButtonStateChanged;
-                MouseManager.MoveMouseAction = (x, y) => MakcuMain.MakcuInstance?.Move(x, y);
+                MouseManager.MoveMouseAction = (x, y) => MakcuMain.MakcuInstance?.MoveNow(x, y);
                 MouseManager.PressMouseAction = (button) =>
                 {
                     switch (button)
