@@ -53,7 +53,7 @@ namespace InputLogic
                     break;
 
                 case "Makcu Support":
-                    MakcuMain.MakcuInstance?.Move(x, y);
+                    MakcuMain.MakcuInstance?.MoveNow(x, y);
                     break;
 
                 default:
@@ -229,7 +229,7 @@ namespace InputLogic
                     break;
 
                 case "Makcu Support":
-                    MakcuMain.MakcuInstance.Move(xRecoil, yRecoil);
+                    MakcuMain.MakcuInstance?.MoveNow(xRecoil, yRecoil);
                     break;
 
                 default:
@@ -315,7 +315,7 @@ namespace InputLogic
                     break;
 
                 case "Makcu Support":
-                    MakcuMain.MakcuInstance.Move(newPosition.X, newPosition.Y);
+                    MakcuMain.MakcuInstance?.MoveNow(newPosition.X, newPosition.Y);
                     break;
 
                 default:
